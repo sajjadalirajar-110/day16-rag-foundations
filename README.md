@@ -17,6 +17,17 @@ python -m pip install -r requirements.txt
 The application uses only local files and a deterministic offline hash
 embedder. No API key or network request is required.
 
+## Architecture flow
+
+Document ingestion -> chunking -> embeddings -> vector store -> retrieval ->
+grounded RAG answer -> tool calling -> workflow approval.
+
+The local document loader creates chunk metadata, the offline embedder
+produces deterministic vectors, and the vector store performs cosine retrieval.
+The RAG pipeline builds a grounded prompt from retrieved chunks. The agent can
+call explicit registered tools, while the workflow layer pauses before
+approval-gated actions and persists state for later resume.
+
 ## Document ingestion
 
 Place UTF-8 `.txt` and `.md` files in `documents/`. Files are loaded in
@@ -182,6 +193,34 @@ The test suite covers document loading, source/chunk metadata, index
 save/load roundtrips, known-query retrieval, threshold fallback, and filename
 citations from the fake LLM.
 
+## Exact command reference
+
+Run the test suite and lint checks:
+
+```powershell
+python -m ruff check .
+python -m pytest -v
+```
+
+Run retrieval evaluation:
+
+```powershell
+python -m src.retrieval_eval
+```
+
+Run the CLI demos:
+
+```powershell
+python main.py ask "How many unexcused absences trigger a parent meeting?"
+python main.py agent "What is the attendance policy?"
+python main.py workflow start "What is the attendance policy?"
+python main.py workflow pending
+python main.py workflow approve <workflow-id>
+python main.py workflow resume <workflow-id>
+```
+
+Replace `<workflow-id>` with the ID printed by `workflow start`.
+
 ## Configuration
 
 Environment variables:
@@ -215,12 +254,17 @@ client use.
 - `tests/test_agent.py` - deterministic tool and agent-loop tests
 - `tests/test_workflow.py` - workflow persistence, approval, failure, and resume tests
 
-## Limitations
+## Limitations & Next Steps
 
 - The offline embedder is a deterministic hash bag-of-words model, not a
   semantic transformer. It performs well for shared vocabulary but may miss
   paraphrases.
-- The fake LLM echoes grounded context and does not generate novel prose.
+- Tests use a mocked/fake LLM, so they verify deterministic application behavior
+  but do not assess live model quality or provider variability.
 - Retrieval is exact cosine search over a local in-memory store after loading
-  the JSON index; there is no reranking or metadata filtering.
+  the JSON index; there is no reranking, metadata filtering, or managed vector
+  database.
+- The current evaluation dataset is intentionally small. Before production,
+  add larger and more diverse evaluation datasets, quality thresholds, and
+  regression checks across realistic queries and document sets.
 - PDF support is deferred to a future extension.
