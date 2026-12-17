@@ -1,0 +1,9 @@
+Data Security Incident Policy
+
+Employees must use company-approved accounts and encrypted devices for
+work information. Passwords must not be shared, and sensitive files must not
+be sent to personal email addresses.
+
+A suspected data breach must be reported to the security team within one
+hour of discovery. The report should include the affected account, the
+approximate time, and any actions already taken.

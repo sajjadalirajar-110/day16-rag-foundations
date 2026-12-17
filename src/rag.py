@@ -40,7 +40,12 @@ class FakeLLMClient:
         if not match:
             return "I don't have enough context to answer."
         context = match.group(1).strip()
-        return f"Grounded answer based on the provided context: {context}"
+        sources = re.findall(r"\[Source: ([^\]]+)\]", context)
+        citations = ", ".join(dict.fromkeys(sources))
+        return (
+            f"Grounded answer based on the provided context: {context}\n"
+            f"Citations: {citations}"
+        )
 
 
 class OpenAICompatibleLLMClient:
@@ -137,7 +142,9 @@ class RAGPipeline:
         )
         return (
             "Answer the question using only the context below. "
-            "If the context does not contain the answer, say so.\n\n"
+            "Do not use outside knowledge. Cite every source filename used "
+            "in your answer as [Source: filename]. If the context does not "
+            "contain the answer, say so.\n\n"
             f"Context:\n{context}\n\n"
             f"Question: {query}\n"
             "Answer:"
@@ -149,7 +156,8 @@ class RAGPipeline:
         retrieved = self.retrieve(query)
         if not retrieved:
             return RAGResponse(
-                "I don't have enough relevant context to answer that.",
+                "The documents do not contain enough information to answer "
+                "that; I don't have enough relevant context.",
                 [],
             )
         prompt = self.build_prompt(query, retrieved)

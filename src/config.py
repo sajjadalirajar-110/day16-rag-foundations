@@ -10,6 +10,9 @@ from pydantic import BaseModel, Field, model_validator
 DEFAULT_CHUNK_SIZE = 12
 DEFAULT_CHUNK_OVERLAP = 3
 DEFAULT_TOP_K = 3
+DEFAULT_MIN_SIMILARITY = 0.1
+DEFAULT_DOCUMENTS_DIR = "documents"
+DEFAULT_INDEX_PATH = "data/index.json"
 DEFAULT_EMBEDDING_DIMENSION = 512
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 DEFAULT_EMBEDDING_BASE_URL = "https://api.openai.com/v1"
@@ -23,6 +26,11 @@ class Settings(BaseModel):
     chunk_size: int = Field(default=DEFAULT_CHUNK_SIZE, gt=0)
     chunk_overlap: int = Field(default=DEFAULT_CHUNK_OVERLAP, ge=0)
     top_k: int = Field(default=DEFAULT_TOP_K, gt=0)
+    min_similarity: float = Field(
+        default=DEFAULT_MIN_SIMILARITY, ge=-1.0, le=1.0
+    )
+    documents_dir: str = DEFAULT_DOCUMENTS_DIR
+    index_path: str = DEFAULT_INDEX_PATH
     embedding_api_key: str | None = Field(default=None, repr=False)
     llm_api_key: str | None = Field(default=None, repr=False)
 
@@ -44,6 +52,11 @@ class Settings(BaseModel):
                 env, "CHUNK_OVERLAP", DEFAULT_CHUNK_OVERLAP
             ),
             "top_k": _read_int(env, "TOP_K", DEFAULT_TOP_K),
+            "min_similarity": _read_float(
+                env, "MIN_SIMILARITY", DEFAULT_MIN_SIMILARITY
+            ),
+            "documents_dir": env.get("DOCUMENTS_DIR", DEFAULT_DOCUMENTS_DIR),
+            "index_path": env.get("INDEX_PATH", DEFAULT_INDEX_PATH),
             "embedding_api_key": env.get("EMBEDDING_API_KEY"),
             "llm_api_key": env.get("LLM_API_KEY"),
         }
@@ -58,5 +71,16 @@ def _read_int(env: Mapping[str, str], name: str, default: int) -> int:
         return int(raw_value)
     except ValueError as exc:
         msg = f"{name} must be an integer, got {raw_value!r}"
+        raise ValueError(msg) from exc
+
+
+def _read_float(env: Mapping[str, str], name: str, default: float) -> float:
+    raw_value = env.get(name)
+    if raw_value is None:
+        return default
+    try:
+        return float(raw_value)
+    except ValueError as exc:
+        msg = f"{name} must be a number, got {raw_value!r}"
         raise ValueError(msg) from exc
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic import BaseModel
 
 
@@ -12,33 +14,36 @@ class Document(BaseModel):
     text: str
 
 
-def load_documents() -> list[Document]:
-    """Load three short policy and FAQ documents."""
+def load_documents(documents_dir: str | Path = "documents") -> list[Document]:
+    """Load UTF-8 .txt and .md files in deterministic filename order."""
 
-    return [
-        Document(
-            source="refund_policy.txt",
-            text=(
-                "Customers may request a refund within 30 days of purchase. "
-                "The original receipt is required. Refunds are issued to the "
-                "original payment method."
-            ),
+    directory = Path(documents_dir)
+    if not directory.exists():
+        msg = f"documents directory does not exist: {directory}"
+        raise FileNotFoundError(msg)
+    if not directory.is_dir():
+        msg = f"documents path is not a directory: {directory}"
+        raise NotADirectoryError(msg)
+
+    paths = sorted(
+        (
+            path
+            for path in directory.iterdir()
+            if path.is_file() and path.suffix.lower() in {".txt", ".md"}
         ),
-        Document(
-            source="account_access.txt",
-            text=(
-                "To reset a forgotten password, select Forgot Password on the "
-                "sign-in page. A reset link is sent to the account email and "
-                "expires after 15 minutes."
-            ),
-        ),
-        Document(
-            source="support_hours.txt",
-            text=(
-                "Customer support is available Monday through Friday from 9 AM "
-                "to 5 PM local time. Messages received outside those hours are "
-                "answered on the next business day."
-            ),
-        ),
-    ]
+        key=lambda path: path.name.lower(),
+    )
+    if not paths:
+        msg = f"no .txt or .md documents found in {directory}"
+        raise ValueError(msg)
+
+    documents: list[Document] = []
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        if text.strip():
+            documents.append(Document(source=path.name, text=text))
+    if not documents:
+        msg = f"no non-empty .txt or .md documents found in {directory}"
+        raise ValueError(msg)
+    return documents
 

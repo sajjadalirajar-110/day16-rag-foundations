@@ -3,9 +3,10 @@ from __future__ import annotations
 import numpy as np
 from sklearn.metrics.pairwise import cosine_similarity
 
-from src.chunking import chunk_text
+from src.chunking import chunk_document, chunk_text
+from src.documents import Document, load_documents
 from src.embeddings import OfflineEmbeddingClient
-from src.rag import RAGPipeline
+from src.rag import FakeLLMClient, RAGPipeline
 from src.vector_store import VectorStore
 
 
@@ -22,6 +23,44 @@ def test_chunking_creates_non_empty_overlapping_chunks() -> None:
     assert all(chunk.strip() for chunk in chunks)
     assert all(len(chunk.split()) <= 4 for chunk in chunks)
     assert chunks[0].split()[-2:] == chunks[1].split()[:2]
+
+
+def test_document_loading_and_chunk_metadata(tmp_path) -> None:
+    (tmp_path / "z.md").write_text("# Policy\n\nA sample policy.", encoding="utf-8")
+    (tmp_path / "a.txt").write_text("A text document.", encoding="utf-8")
+    (tmp_path / "ignored.pdf").write_text("ignored", encoding="utf-8")
+
+    documents = load_documents(tmp_path)
+    chunks = chunk_document(
+        Document(source="a.txt", text="one two three four five"),
+        chunk_size=3,
+        chunk_overlap=1,
+    )
+
+    assert [document.source for document in documents] == ["a.txt", "z.md"]
+    assert [chunk.chunk_index for chunk in chunks] == [0, 1]
+    assert all(chunk.source == "a.txt" for chunk in chunks)
+
+
+def test_index_save_load_roundtrip(tmp_path) -> None:
+    embedder = OfflineEmbeddingClient()
+    store = VectorStore()
+    chunks = ["refund request policy", "support office hours"]
+    store.add_many(
+        chunks,
+        "refund_policy.txt",
+        embedder.embed(chunks),
+        chunk_indices=[4, 5],
+    )
+    path = tmp_path / "data" / "index.json"
+
+    store.save(path)
+    loaded = VectorStore.load(path)
+
+    assert loaded.count == 2
+    results = loaded.search(embedder.embed(["refund policy"])[0], top_k=1)
+    assert results[0].source == "refund_policy.txt"
+    assert results[0].chunk_index == 4
 
 
 def test_vector_store_returns_most_relevant_chunk() -> None:
@@ -92,6 +131,44 @@ def test_rag_handles_empty_retrieval_without_calling_llm() -> None:
     assert response.retrieved == []
     assert "don't have enough relevant context" in response.answer
     assert llm.called is False
+
+
+def test_rag_falls_back_below_similarity_threshold() -> None:
+    embedder = OfflineEmbeddingClient()
+    store = VectorStore()
+    chunks = ["Refund requests are accepted within 30 days."]
+    store.add_many(chunks, "refunds.txt", embedder.embed(chunks))
+    rag = RAGPipeline(
+        embedder,
+        store,
+        FakeLLMClient(),
+        top_k=1,
+        min_similarity=0.99,
+    )
+
+    response = rag.answer("weather forecast")
+
+    assert response.retrieved == []
+    assert "documents do not contain enough information" in response.answer
+
+
+def test_fake_llm_answer_cites_retrieved_source() -> None:
+    embedder = OfflineEmbeddingClient()
+    store = VectorStore()
+    chunks = ["Refund requests are accepted within 30 days."]
+    store.add_many(chunks, "refunds.txt", embedder.embed(chunks))
+    rag = RAGPipeline(
+        embedder,
+        store,
+        FakeLLMClient(),
+        top_k=1,
+        min_similarity=0.0,
+    )
+
+    response = rag.answer("refund request")
+
+    assert "refunds.txt" in response.answer
+    assert "[Source: refunds.txt]" in response.answer
 
 
 def test_offline_embedder_is_deterministic_and_has_consistent_shape() -> None:

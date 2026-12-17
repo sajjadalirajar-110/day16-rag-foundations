@@ -2,7 +2,19 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from src.config import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE
+from src.documents import Document
+
+
+@dataclass(frozen=True)
+class Chunk:
+    """A text chunk with stable source metadata."""
+
+    text: str
+    source: str
+    chunk_index: int
 
 
 def chunk_text(
@@ -40,4 +52,23 @@ def chunk_text(
             break
         start += step
     return chunks
+
+
+def chunk_document(
+    document: Document,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
+) -> list[Chunk]:
+    """Chunk one document and attach source and chunk-index metadata."""
+
+    return [
+        Chunk(text=text, source=document.source, chunk_index=index)
+        for index, text in enumerate(
+            chunk_text(
+                document.text,
+                chunk_size=chunk_size,
+                chunk_overlap=chunk_overlap,
+            )
+        )
+    ]
 

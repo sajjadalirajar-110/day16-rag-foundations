@@ -1,58 +1,120 @@
-"""Offline CLI demo for the RAG foundations project."""
+"""Offline document Q&A CLI."""
 
 from __future__ import annotations
 
+import argparse
 import logging
 import sys
+from collections.abc import Sequence
+from pathlib import Path
 
-from src.chunking import chunk_text
 from src.config import Settings
-from src.documents import load_documents
 from src.embeddings import OfflineEmbeddingClient
+from src.indexing import build_index
 from src.rag import FakeLLMClient, RAGPipeline
+from src.retrieval_eval import print_evaluation, run_evaluation
 from src.vector_store import VectorStore
 
 LOGGER = logging.getLogger(__name__)
 
 
-def run() -> int:
-    """Build an offline index and answer one sample query."""
-
-    settings = Settings.from_env()
-    embedder = OfflineEmbeddingClient()
-    store = VectorStore()
-
-    for document in load_documents():
-        chunks = chunk_text(
-            document.text,
-            chunk_size=settings.chunk_size,
-            chunk_overlap=settings.chunk_overlap,
-        )
-        embeddings = embedder.embed(chunks)
-        store.add_many(chunks, document.source, embeddings)
-
-    rag = RAGPipeline(
-        embedding_client=embedder,
-        vector_store=store,
-        llm_client=FakeLLMClient(),
-        top_k=settings.top_k,
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Offline document Q&A with deterministic retrieval."
     )
-    query = "How long do I have to request a refund?"
-    response = rag.answer(query)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser("build-index", help="Build/rebuild the local index.")
 
-    print(f"Query: {query}")
-    print("\nRetrieved chunks:")
-    for match in response.retrieved:
-        print(f"- {match.source} (score={match.score:.3f})")
-        print(f"  {match.chunk_text}")
+    ask_parser = subparsers.add_parser("ask", help="Ask a question.")
+    ask_parser.add_argument("question", nargs="+", help="Question text.")
+    ask_parser.add_argument("--top-k", type=int, help="Maximum chunks.")
+    ask_parser.add_argument(
+        "--threshold",
+        type=float,
+        help="Minimum cosine similarity.",
+    )
 
-    print("\nGrounded answer:")
-    print(response.answer)
-    LOGGER.info("RAG demo completed with %d retrieved chunks", len(response.retrieved))
+    subparsers.add_parser(
+        "evaluate",
+        help="Run offline retrieval hit-rate evaluation.",
+    )
+    return parser
+
+
+def _load_or_build_index(settings: Settings) -> VectorStore:
+    index_path = Path(settings.index_path)
+    if index_path.exists():
+        return VectorStore.load(index_path)
+    build_index(
+        documents_dir=settings.documents_dir,
+        index_path=index_path,
+        chunk_size=settings.chunk_size,
+        chunk_overlap=settings.chunk_overlap,
+    )
+    return VectorStore.load(index_path)
+
+
+def _run_build(settings: Settings) -> int:
+    store = build_index(
+        documents_dir=settings.documents_dir,
+        index_path=settings.index_path,
+        chunk_size=settings.chunk_size,
+        chunk_overlap=settings.chunk_overlap,
+    )
+    print(f"Built index with {store.count} chunks: {settings.index_path}")
     return 0
 
 
-def main() -> int:
+def _run_ask(settings: Settings, args: argparse.Namespace) -> int:
+    top_k = args.top_k if args.top_k is not None else settings.top_k
+    threshold = (
+        args.threshold
+        if args.threshold is not None
+        else settings.min_similarity
+    )
+    query = " ".join(args.question)
+    embedder = OfflineEmbeddingClient()
+    rag = RAGPipeline(
+        embedding_client=embedder,
+        vector_store=_load_or_build_index(settings),
+        llm_client=FakeLLMClient(),
+        top_k=top_k,
+        min_similarity=threshold,
+    )
+    response = rag.answer(query)
+
+    print(f"Query: {query}")
+    print("\nRetrieved sources:")
+    for match in response.retrieved:
+        print(
+            f"- {match.source} (chunk={match.chunk_index}, "
+            f"score={match.score:.3f})"
+        )
+    print("\nGrounded answer:")
+    print(response.answer)
+    LOGGER.info(
+        "RAG answer completed with %d retrieved chunks",
+        len(response.retrieved),
+    )
+    return 0
+
+
+def run(argv: Sequence[str] | None = None) -> int:
+    """Parse commands and run the requested RAG action."""
+
+    args = _parser().parse_args(argv)
+    settings = Settings.from_env()
+    if args.command == "build-index":
+        return _run_build(settings)
+    if args.command == "ask":
+        return _run_ask(settings, args)
+    if args.command == "evaluate":
+        print_evaluation(run_evaluation(settings))
+        return 0
+    raise ValueError(f"unsupported command: {args.command}")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     """Configure logging and handle top-level failures."""
 
     logging.basicConfig(
@@ -61,7 +123,7 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     try:
-        return run()
+        return run(argv)
     except Exception as exc:
         LOGGER.exception("RAG demo failed")
         print(f"Error: {exc}", file=sys.stderr)
