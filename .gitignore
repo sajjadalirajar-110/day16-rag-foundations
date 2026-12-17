@@ -6,4 +6,5 @@ __pycache__/
 .env
 app.log
 data/index.json
+data/workflows/
 

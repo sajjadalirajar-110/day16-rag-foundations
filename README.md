@@ -119,6 +119,38 @@ executes arbitrary code or shell commands. Tool output is treated as
 untrusted context, and the fake LLM only uses retrieved chunks to construct
 its final cited answer.
 
+## Workflow State & Human Approval
+
+The workflow layer adds a resumable, local state machine around the RAG tools:
+
+```powershell
+python main.py workflow start "What is the attendance policy?"
+python main.py workflow pending
+python main.py workflow approve <workflow-id>
+python main.py workflow resume <workflow-id>
+```
+
+`workflow start` plans `search_documents`, an optional approval-gated
+`export_report`, and `summarize`. A default workflow pauses in
+`pending_approval`; `--no-export` skips the consequential step and starts in
+`approved`. Explicitly approving changes the state to `approved`, while
+`workflow reject <workflow-id>` changes it to `failed`. A resumed approved
+workflow executes each planned step, saves progress after every step, and
+changes to `completed` only when all steps succeed.
+
+The approval guard prevents any consequential tool call before a human
+explicitly approves. Safe-to-retry tool failures are attempted twice before
+the workflow becomes terminal `failed` with a clear error and no fabricated
+final answer. Rejected workflows also fail safely without executing tools.
+State is saved to `data/workflows/<workflow-id>.json`, which is gitignored,
+and `workflow resume` reloads that file so execution can continue after a
+process restart. Workflow audit logs record lifecycle transitions without
+query text, tool results, or secrets.
+
+Use `workflow pending` to list workflows waiting for approval. Use
+`workflow resume` to execute an approved saved workflow or inspect a persisted
+failed/pending state; the command reports its status and error.
+
 ## Offline retrieval evaluation
 
 Run the evaluation module:
@@ -160,6 +192,7 @@ Environment variables:
 - `MIN_SIMILARITY` - cosine threshold (default `0.1`)
 - `DOCUMENTS_DIR` - document folder (default `documents`)
 - `INDEX_PATH` - persisted index file (default `data/index.json`)
+- `WORKFLOW_DIR` - workflow state directory (default `data/workflows`)
 
 The optional `EMBEDDING_API_KEY` and `LLM_API_KEY` are only for future API
 client use.
@@ -175,10 +208,12 @@ client use.
 - `src/tools.py` - Pydantic schemas, explicit tool registry, validation, and
   approval policies
 - `src/agent.py` - bounded deterministic agent loop and sanitized logging
+- `src/workflow.py` - persistable workflow state, approval, retry, and resume
 - `src/retrieval_eval.py` - offline hit-rate evaluation
-- `main.py` - `build-index`, `ask`, `agent`, and `evaluate` subcommands
+- `main.py` - RAG, agent, evaluation, and workflow subcommands
 - `tests/test_rag.py` - fast deterministic offline RAG tests
 - `tests/test_agent.py` - deterministic tool and agent-loop tests
+- `tests/test_workflow.py` - workflow persistence, approval, failure, and resume tests
 
 ## Limitations
 

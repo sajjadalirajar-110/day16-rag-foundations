@@ -13,6 +13,7 @@ DEFAULT_TOP_K = 3
 DEFAULT_MIN_SIMILARITY = 0.1
 DEFAULT_DOCUMENTS_DIR = "documents"
 DEFAULT_INDEX_PATH = "data/index.json"
+DEFAULT_WORKFLOW_DIR = "data/workflows"
 DEFAULT_EMBEDDING_DIMENSION = 512
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 DEFAULT_EMBEDDING_BASE_URL = "https://api.openai.com/v1"
@@ -31,6 +32,7 @@ class Settings(BaseModel):
     )
     documents_dir: str = DEFAULT_DOCUMENTS_DIR
     index_path: str = DEFAULT_INDEX_PATH
+    workflow_dir: str = DEFAULT_WORKFLOW_DIR
     embedding_api_key: str | None = Field(default=None, repr=False)
     llm_api_key: str | None = Field(default=None, repr=False)
 
@@ -57,6 +59,7 @@ class Settings(BaseModel):
             ),
             "documents_dir": env.get("DOCUMENTS_DIR", DEFAULT_DOCUMENTS_DIR),
             "index_path": env.get("INDEX_PATH", DEFAULT_INDEX_PATH),
+            "workflow_dir": env.get("WORKFLOW_DIR", DEFAULT_WORKFLOW_DIR),
             "embedding_api_key": env.get("EMBEDDING_API_KEY"),
             "llm_api_key": env.get("LLM_API_KEY"),
         }

@@ -17,6 +17,13 @@ from src.rag import FakeLLMClient, RAGPipeline
 from src.retrieval_eval import print_evaluation, run_evaluation
 from src.tools import ToolRegistry
 from src.vector_store import VectorStore
+from src.workflow import (
+    WorkflowStatus,
+    approve_workflow,
+    list_pending_workflows,
+    resume_workflow,
+    start_workflow,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -52,6 +59,46 @@ def _parser() -> argparse.ArgumentParser:
         "evaluate",
         help="Run offline retrieval hit-rate evaluation.",
     )
+
+    workflow_parser = subparsers.add_parser(
+        "workflow",
+        help="Start and manage resumable approved workflows.",
+    )
+    workflow_subparsers = workflow_parser.add_subparsers(
+        dest="workflow_command",
+        required=True,
+    )
+
+    workflow_start = workflow_subparsers.add_parser(
+        "start",
+        help="Plan a workflow and pause for approval if export is included.",
+    )
+    workflow_start.add_argument("query", nargs="+", help="Workflow query.")
+    workflow_start.add_argument(
+        "--no-export",
+        action="store_true",
+        help="Skip the approval-gated report export step.",
+    )
+    workflow_subparsers.add_parser(
+        "pending",
+        help="List workflows waiting for approval.",
+    )
+
+    workflow_approve = workflow_subparsers.add_parser(
+        "approve",
+        help="Approve a pending workflow.",
+    )
+    workflow_approve.add_argument("workflow_id", help="Workflow ID.")
+    workflow_reject = workflow_subparsers.add_parser(
+        "reject",
+        help="Reject a pending workflow.",
+    )
+    workflow_reject.add_argument("workflow_id", help="Workflow ID.")
+    workflow_resume = workflow_subparsers.add_parser(
+        "resume",
+        help="Resume an approved workflow to completion.",
+    )
+    workflow_resume.add_argument("workflow_id", help="Workflow ID.")
     return parser
 
 
@@ -146,6 +193,76 @@ def _run_agent(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_workflow_start(settings: Settings, args: argparse.Namespace) -> int:
+    query = " ".join(args.query)
+    state = start_workflow(
+        query,
+        include_export=not args.no_export,
+        storage_dir=settings.workflow_dir,
+    )
+    print(f"Workflow ID: {state.workflow_id}")
+    print(f"Status: {state.status.value}")
+    if state.status == WorkflowStatus.PENDING_APPROVAL:
+        print("Waiting for explicit human approval.")
+    else:
+        print("Workflow is approved and ready to resume.")
+    return 0
+
+
+def _run_workflow_pending(settings: Settings) -> int:
+    pending = list_pending_workflows(storage_dir=settings.workflow_dir)
+    if not pending:
+        print("No workflows are waiting for approval.")
+        return 0
+    for state in pending:
+        print(f"- {state.workflow_id} | {state.query}")
+    return 0
+
+
+def _run_workflow_approval(
+    settings: Settings,
+    args: argparse.Namespace,
+    *,
+    approved: bool,
+) -> int:
+    state = approve_workflow(
+        args.workflow_id,
+        approved,
+        storage_dir=settings.workflow_dir,
+    )
+    print(f"Workflow ID: {state.workflow_id}")
+    print(f"Status: {state.status.value}")
+    if state.error:
+        print(f"Error: {state.error}")
+    return 0
+
+
+def _run_workflow_resume(settings: Settings, args: argparse.Namespace) -> int:
+    embedder = OfflineEmbeddingClient()
+    rag = RAGPipeline(
+        embedding_client=embedder,
+        vector_store=_load_or_build_index(settings),
+        llm_client=FakeLLMClient(),
+        top_k=settings.top_k,
+        min_similarity=settings.min_similarity,
+    )
+    state = resume_workflow(
+        args.workflow_id,
+        tool_registry=ToolRegistry(rag),
+        storage_dir=settings.workflow_dir,
+    )
+    print(f"Workflow ID: {state.workflow_id}")
+    print(f"Status: {state.status.value}")
+    if state.status == WorkflowStatus.PENDING_APPROVAL:
+        print("Waiting for explicit human approval.")
+    if state.final_answer:
+        print("\nFinal answer:")
+        print(state.final_answer)
+    if state.error:
+        print(f"Error: {state.error}")
+    return 0
+
+
 def run(argv: Sequence[str] | None = None) -> int:
     """Parse commands and run the requested RAG action."""
 
@@ -160,6 +277,17 @@ def run(argv: Sequence[str] | None = None) -> int:
     if args.command == "evaluate":
         print_evaluation(run_evaluation(settings))
         return 0
+    if args.command == "workflow":
+        if args.workflow_command == "start":
+            return _run_workflow_start(settings, args)
+        if args.workflow_command == "pending":
+            return _run_workflow_pending(settings)
+        if args.workflow_command == "approve":
+            return _run_workflow_approval(settings, args, approved=True)
+        if args.workflow_command == "reject":
+            return _run_workflow_approval(settings, args, approved=False)
+        if args.workflow_command == "resume":
+            return _run_workflow_resume(settings, args)
     raise ValueError(f"unsupported command: {args.command}")
 
 
