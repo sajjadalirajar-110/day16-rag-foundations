@@ -90,6 +90,35 @@ context and filename citations. It does not require an API key. The optional
 API embedding and LLM clients remain available for future real-provider
 integration but are not used by the CLI or tests.
 
+## Tool Calling & Agent Loop
+
+Run the deterministic, offline tool-calling agent with:
+
+```powershell
+python main.py agent "What is the attendance policy?"
+```
+
+The agent prints the tool calls made and a final cited answer. It uses
+`src/tools.py` to register local tools and Pydantic argument schemas:
+
+- `search_documents(query, top_k=3)` searches the existing RAG retriever.
+- `get_document_summary(source)` returns chunk count and approximate length.
+- `export_report(title, body)` is a dummy read-only report tool that requires
+  explicit approval.
+
+Arguments are validated against the registered Pydantic schema before any
+tool executes. Unknown tool names, invalid arguments, approval denial, and
+tool failures produce safe errors instead of crashing. The agent loop is
+bounded to three tool iterations by default, preventing runaway tool calls.
+
+The approval guard is explicit: pass `--approve` to the CLI only when an
+approval-gated tool is intentionally requested. Tool arguments and results
+are logged with secret-like fields redacted and values truncated. Tool names,
+schemas, and handlers remain explicit in the registry; the agent never
+executes arbitrary code or shell commands. Tool output is treated as
+untrusted context, and the fake LLM only uses retrieved chunks to construct
+its final cited answer.
+
 ## Offline retrieval evaluation
 
 Run the evaluation module:
@@ -143,9 +172,13 @@ client use.
 - `src/vector_store.py` - cosine retrieval and JSON persistence
 - `src/indexing.py` - document-to-index build flow
 - `src/rag.py` - retrieval, grounded prompt, fallback, and fake LLM
+- `src/tools.py` - Pydantic schemas, explicit tool registry, validation, and
+  approval policies
+- `src/agent.py` - bounded deterministic agent loop and sanitized logging
 - `src/retrieval_eval.py` - offline hit-rate evaluation
-- `main.py` - `build-index`, `ask`, and `evaluate` subcommands
-- `tests/test_rag.py` - fast deterministic offline tests
+- `main.py` - `build-index`, `ask`, `agent`, and `evaluate` subcommands
+- `tests/test_rag.py` - fast deterministic offline RAG tests
+- `tests/test_agent.py` - deterministic tool and agent-loop tests
 
 ## Limitations
 

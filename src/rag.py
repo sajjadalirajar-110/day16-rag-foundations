@@ -112,16 +112,25 @@ class RAGPipeline:
         self.top_k = top_k
         self.min_similarity = min_similarity
 
-    def retrieve(self, query: str) -> list[SearchResult]:
+    def retrieve(
+        self,
+        query: str,
+        *,
+        top_k: int | None = None,
+    ) -> list[SearchResult]:
         """Embed a query and return sufficiently similar chunks."""
 
         if not query.strip():
             return []
+        resolved_top_k = self.top_k if top_k is None else top_k
+        if resolved_top_k <= 0:
+            msg = "top_k must be greater than zero"
+            raise ValueError(msg)
         query_embedding = self.embedding_client.embed([query])
         if query_embedding.ndim != 2 or query_embedding.shape[0] != 1:
             msg = "embedding client must return one vector for one query"
             raise ValueError(msg)
-        matches = self.vector_store.search(query_embedding[0], self.top_k)
+        matches = self.vector_store.search(query_embedding[0], resolved_top_k)
         return [
             match for match in matches if match.score >= self.min_similarity
         ]

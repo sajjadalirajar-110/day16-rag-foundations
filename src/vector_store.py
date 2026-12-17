@@ -127,6 +127,24 @@ class VectorStore:
         scored.sort(key=lambda result: result.score, reverse=True)
         return scored[:top_k]
 
+    def source_stats(self, source: str) -> dict[str, int | str]:
+        """Return basic chunk and approximate-length metadata for a source."""
+
+        records = [record for record in self._records if record.source == source]
+        if not records:
+            msg = f"source document is not indexed: {source}"
+            raise ValueError(msg)
+        return {
+            "source": source,
+            "chunk_count": len(records),
+            "approximate_length_words": sum(
+                len(record.chunk_text.split()) for record in records
+            ),
+            "approximate_length_chars": sum(
+                len(record.chunk_text) for record in records
+            ),
+        }
+
     def save(self, path: str | Path) -> None:
         """Persist embedded chunks and metadata to a JSON index."""
 
