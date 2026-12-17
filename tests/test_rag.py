@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import numpy as np
+from sklearn.metrics.pairwise import cosine_similarity
+
+from src.chunking import chunk_text
+from src.embeddings import OfflineEmbeddingClient
+from src.rag import RAGPipeline
+from src.vector_store import VectorStore
+
+
+def test_chunking_creates_non_empty_overlapping_chunks() -> None:
+    text = "one two three four five six seven"
+
+    chunks = chunk_text(text, chunk_size=4, chunk_overlap=2)
+
+    assert chunks == [
+        "one two three four",
+        "three four five six",
+        "five six seven",
+    ]
+    assert all(chunk.strip() for chunk in chunks)
+    assert all(len(chunk.split()) <= 4 for chunk in chunks)
+    assert chunks[0].split()[-2:] == chunks[1].split()[:2]
+
+
+def test_vector_store_returns_most_relevant_chunk() -> None:
+    embedder = OfflineEmbeddingClient()
+    store = VectorStore()
+    chunks = [
+        "Refund requests are accepted within 30 days.",
+        "Support hours are Monday through Friday.",
+    ]
+    store.add_many(chunks, "policy.txt", embedder.embed(chunks))
+
+    query_embedding = embedder.embed(["refund within 30 days"])[0]
+    results = store.search(query_embedding, top_k=1)
+
+    assert results[0].chunk_text == chunks[0]
+    assert results[0].score > 0.0
+
+
+def test_rag_passes_only_retrieved_context_to_mock_llm() -> None:
+    embedder = OfflineEmbeddingClient()
+    store = VectorStore()
+    chunks = [
+        "Refund requests are accepted within 30 days.",
+        "Support hours are Monday through Friday.",
+    ]
+    store.add_many(chunks, "refunds.txt", embedder.embed(chunks))
+
+    class CapturingLLM:
+        prompt: str | None = None
+
+        def generate(self, prompt: str) -> str:
+            self.prompt = prompt
+            return "mock answer"
+
+    llm = CapturingLLM()
+    rag = RAGPipeline(
+        embedding_client=embedder,
+        vector_store=store,
+        llm_client=llm,
+        top_k=1,
+        min_similarity=0.0,
+    )
+
+    response = rag.answer("refund within 30 days")
+
+    assert response.answer == "mock answer"
+    assert llm.prompt is not None
+    assert "Refund requests are accepted within 30 days." in llm.prompt
+    assert "Support hours are Monday through Friday." not in llm.prompt
+
+
+def test_rag_handles_empty_retrieval_without_calling_llm() -> None:
+    embedder = OfflineEmbeddingClient()
+    store = VectorStore()
+
+    class CapturingLLM:
+        called = False
+
+        def generate(self, prompt: str) -> str:
+            self.called = True
+            return "unexpected"
+
+    llm = CapturingLLM()
+    rag = RAGPipeline(embedder, store, llm, top_k=1)
+
+    response = rag.answer("refund")
+
+    assert response.retrieved == []
+    assert "don't have enough relevant context" in response.answer
+    assert llm.called is False
+
+
+def test_offline_embedder_is_deterministic_and_has_consistent_shape() -> None:
+    embedder = OfflineEmbeddingClient()
+    texts = ["refund policy", "refund policy details", "support hours"]
+
+    first = embedder.embed(texts)
+    second = embedder.embed(texts)
+
+    assert first.shape == (3, embedder.dimension)
+    assert np.array_equal(first, second)
+    assert cosine_similarity(first[0:1], first[1:2])[0][0] > cosine_similarity(
+        first[0:1], first[2:3]
+    )[0][0]
+
